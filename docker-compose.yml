@@ -1,0 +1,161 @@
+version: '3.8'
+
+services:
+  # PostgreSQL for Kong
+  kong-db:
+    image: postgres:15-alpine
+    container_name: kong-db
+    environment:
+      POSTGRES_USER: kong
+      POSTGRES_PASSWORD: kong
+      POSTGRES_DB: kong
+    volumes:
+      - kong-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kong"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - api-gateway-network
+
+  # Kong API Gateway
+  kong:
+    image: kong:3.4
+    container_name: kong
+    restart: unless-stopped
+    environment:
+      KONG_DATABASE: postgres
+      KONG_PG_HOST: kong-db
+      KONG_PG_USER: kong
+      KONG_PG_PASSWORD: kong
+      KONG_PG_DATABASE: kong
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_ADMIN_GUI_URL: http://localhost:8002
+      KONG_ADMIN_GUI_LISTEN: 0.0.0.0:8002
+    ports:
+      - "8000:8000"  # Proxy
+      - "8443:8443"  # Proxy SSL
+      - "8001:8001"  # Admin API
+      - "8002:8002"  # Admin GUI
+    volumes:
+      - ./kong/init-kong-simple.sh:/init-kong.sh:ro
+    depends_on:
+      kong-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      backend-service-1:
+        condition: service_started
+      backend-service-2:
+        condition: service_started
+    networks:
+      - api-gateway-network
+    entrypoint: /bin/sh
+    command: -c "kong migrations bootstrap && kong start && sleep 10 && chmod +x /init-kong.sh && /init-kong.sh && tail -f /dev/null"
+
+  # Envoy Gateway (Alternative)
+  envoy:
+    image: envoyproxy/envoy:v1.28-latest
+    container_name: envoy
+    restart: unless-stopped
+    ports:
+      - "8080:8080"  # HTTP
+      - "8444:8444"  # HTTPS
+      - "9901:9901"  # Admin
+    volumes:
+      - ./envoy/envoy.yaml:/etc/envoy/envoy.yaml:ro
+    depends_on:
+      - auth-service
+      - backend-service-1
+      - backend-service-2
+    networks:
+      - api-gateway-network
+    command: /usr/local/bin/envoy -c /etc/envoy/envoy.yaml
+
+  # OAuth2 Authentication Service
+  auth-service:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+    container_name: auth-service
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - JWT_SECRET=your-super-secret-jwt-key-change-in-production
+      - CLIENT_ID=demo-client
+      - CLIENT_SECRET=demo-secret
+    volumes:
+      - ./auth-service:/app
+      - /app/node_modules
+    networks:
+      - api-gateway-network
+
+  # Backend Service 1
+  backend-service-1:
+    build:
+      context: ./backend-services/service1
+      dockerfile: Dockerfile
+    container_name: backend-service-1
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - SERVICE_NAME=UserService
+      - JWT_SECRET=your-super-secret-jwt-key-change-in-production
+    volumes:
+      - ./backend-services/service1:/app
+      - /app/node_modules
+    networks:
+      - api-gateway-network
+
+  # Backend Service 2
+  backend-service-2:
+    build:
+      context: ./backend-services/service2
+      dockerfile: Dockerfile
+    container_name: backend-service-2
+    restart: unless-stopped
+    ports:
+      - "3002:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - SERVICE_NAME=ProductService
+      - JWT_SECRET=your-super-secret-jwt-key-change-in-production
+    volumes:
+      - ./backend-services/service2:/app
+      - /app/node_modules
+    networks:
+      - api-gateway-network
+
+  # Redis for Rate Limiting
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - api-gateway-network
+    command: redis-server --appendonly yes
+
+volumes:
+  kong-db-data:
+  redis-data:
+
+networks:
+  api-gateway-network:
+    driver: bridge
+

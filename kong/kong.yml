@@ -1,0 +1,118 @@
+_format_version: "3.0"
+_transform: true
+
+services:
+  - name: auth-service
+    url: http://auth-service:3000
+    routes:
+      - name: auth-route
+        paths:
+          - /auth
+        strip_path: false
+    plugins:
+      - name: rate-limiting
+        config:
+          minute: 10
+          hour: 100
+          policy: local
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - PUT
+            - DELETE
+            - OPTIONS
+          headers:
+            - Accept
+            - Accept-Version
+            - Content-Length
+            - Content-MD5
+            - Content-Type
+            - Date
+            - Authorization
+
+  - name: user-service
+    url: http://backend-service-1:3000
+    routes:
+      - name: user-route
+        paths:
+          - /api/users
+        strip_path: false
+    plugins:
+      - name: rate-limiting
+        config:
+          minute: 5
+          hour: 50
+          policy: local
+      - name: oauth2
+        config:
+          scopes:
+            - read
+            - write
+          mandatory_scope: true
+          token_expiration: 3600
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - PUT
+            - DELETE
+            - OPTIONS
+          headers:
+            - Accept
+            - Authorization
+            - Content-Type
+
+  - name: product-service
+    url: http://backend-service-2:3000
+    routes:
+      - name: product-route
+        paths:
+          - /api/products
+        strip_path: false
+    plugins:
+      - name: rate-limiting
+        config:
+          minute: 5
+          hour: 50
+          policy: local
+      - name: oauth2
+        config:
+          scopes:
+            - read
+            - write
+          mandatory_scope: true
+          token_expiration: 3600
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - PUT
+            - DELETE
+            - OPTIONS
+          headers:
+            - Accept
+            - Authorization
+            - Content-Type
+
+consumers:
+  - username: demo-user
+    custom_id: demo-user-id
+
+oauth2_credentials:
+  - consumer: demo-user
+    name: demo-client
+    client_id: demo-client
+    client_secret: demo-secret
+    redirect_uris:
+      - http://localhost:8000/callback
+
